@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 
-test('auth cookie lifecycle', { skip: !process.env.TEST_DATABASE_URL && 'Set TEST_DATABASE_URL to a migrated test database' }, async (t) => {
+const integration = { skip: !process.env.TEST_DATABASE_URL && 'Set TEST_DATABASE_URL to a migrated test database' };
+
+async function setupAuth(t) {
     process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
     process.env.NODE_ENV = 'production';
     process.env.ACCESS_TOKEN_SECRET = randomUUID();
@@ -19,7 +21,7 @@ test('auth cookie lifecycle', { skip: !process.env.TEST_DATABASE_URL && 'Set TES
     const email = randomUUID() + '@example.com';
     t.after(async () => {
         server.close();
-        await prisma.user.deleteMany({ where: { email } });
+        await prisma.user.deleteMany({ where: { email: { in: [email, email.toUpperCase()] } } });
         await prisma.$disconnect();
     });
     await new Promise(resolve => server.once('listening', resolve));
@@ -34,6 +36,28 @@ test('auth cookie lifecycle', { skip: !process.env.TEST_DATABASE_URL && 'Set TES
             body: JSON.stringify(body),
         });
 
+    const credentials = { name: 'Test', email, password: randomUUID() };
+    return { post, credentials, prisma };
+}
+
+test('concurrent registrations for one email create one account and one session', integration, async (t) => {
+    const { post, credentials, prisma } = await setupAuth(t);
+    const { email } = credentials;
+    const responses = await Promise.all([
+        post('register', null, credentials),
+        post('register', null, { ...credentials, email: email.toUpperCase() }),
+    ]);
+    const [created, duplicate] = responses.sort((a, b) => a.status - b.status);
+    assert.equal(created.status, 201);
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.headers.get('set-cookie'), null);
+    assert.equal((await duplicate.json()).message, 'User with this email already exists');
+    assert.equal(await prisma.user.count({ where: { email: { equals: email, mode: 'insensitive' } } }), 1);
+    assert.equal(await prisma.refreshToken.count({ where: { user: { email } } }), 1);
+});
+
+test('auth cookie lifecycle', integration, async (t) => {
+    const { post, credentials } = await setupAuth(t);
     async function readSession(response, status) {
         assert.equal(response.status, status);
         const header = response.headers.get('set-cookie');
@@ -47,11 +71,11 @@ test('auth cookie lifecycle', { skip: !process.env.TEST_DATABASE_URL && 'Set TES
         return header.split(';')[0];
     }
 
-    const credentials = { name: 'Test', email, password: randomUUID() };
     for (const path of ['register', 'login', 'refresh', 'logout']) {
         assert.equal((await post(path, null, credentials, false)).status, 403);
     }
     const original = await readSession(await post('register', null, credentials), 201);
+    assert.equal((await post('register', null, credentials)).status, 409);
     const body = { refreshToken: original.split('=')[1] };
     assert.equal((await post('refresh', null, body)).status, 401);
     assert.equal((await post('logout', null, body)).status, 400);

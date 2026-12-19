@@ -60,20 +60,23 @@ export const registerUser = asyncHandler(async (req, res) => {
 
    const normalizedEmail = email.trim().toLowerCase();
 
-    const existingUser = await prisma.user.findUnique({
-        where: { email: normalizedEmail }
-    });
-    if(existingUser){
-        throw new ApiError(409, 'User with this email already exists');
-    }
-
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const { user, accessToken, refreshToken } = await prisma.$transaction(async (tx) => {
-        const user = await tx.user.create({
-            data: { name, email: normalizedEmail, password: hashedPassword },
-            select: { id: true, name: true, email: true },
-        });
+        // Concurrent requests can both pass a lookup. Let the unique index decide.
+        let user;
+        try {
+            user = await tx.user.create({
+                data: { name, email: normalizedEmail, password: hashedPassword },
+                select: { id: true, name: true, email: true },
+            });
+        } catch (error) {
+            const constraint = error.meta?.driverAdapterError?.cause?.constraint;
+            if (error.code === 'P2002' && constraint?.index === 'User_email_key') {
+                throw new ApiError(409, 'User with this email already exists');
+            }
+            throw error;
+        }
         const session = await createSession(tx, user.id);
         return { user, ...session };
     });
