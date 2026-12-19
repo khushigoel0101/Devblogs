@@ -1,7 +1,5 @@
 import ApiError from "../utils/ApiError.js";
 
-const isProd = process.env.NODE_ENV === 'production';
-
 //normalize errors to a consistent format
 const normalizeError = (err) => {
     if (err instanceof ApiError) {
@@ -54,21 +52,22 @@ export const notFoundHandler = (req, res, next) => {
 }
 
 export const errorHandler = (err, req, res, next) => {
+    if (res.headersSent) return next(err);
+
     const error = normalizeError(err);
+    const isProd = process.env.NODE_ENV === 'production';
+    const exposeDetails = !isProd || error.isOperational;
     const statusCode = error.statusCode || 500;
     const response = {
         status: 'error',
         statusCode,
-        //operational errors are safe to send to the client, but programming errors should not expose details in production
-        message: error.isOperational || isProd
-            ? error.message
-            : 'Internal Server Error',
+        message: exposeDetails ? error.message : 'Internal Server Error',
     };
 
-    if (error.details) {
+    if (exposeDetails && error.details) {
         response.details = error.details;
     }
-     
+
     // Include stack trace in non-production environments for debugging
     if (!isProd && error.stack) {
         response.stack = error.stack;
@@ -78,4 +77,3 @@ export const errorHandler = (err, req, res, next) => {
 };
 
 export default errorHandler;
-    

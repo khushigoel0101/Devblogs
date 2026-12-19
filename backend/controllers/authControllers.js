@@ -8,14 +8,32 @@ import {
     createRefreshToken,
     getRefreshTokenExpiry,
     hashRefreshToken,
+    REFRESH_TOKEN_TTL_MS,
     verifyRefreshToken,
 } from '../utils/authTokens.js';
 
-const createTokenPair = async (userId, familyId) => {
+//Access token: short-lived JWT (about 15 min), sent in the Authorization header. It's stateless, so no DB lookup is needed per request.
+// The seven-day refresh JWT travels only in an HttpOnly cookie. Store only its hash.
+//Rotation: every refresh issues a new refresh token and revokes the old one. If a revoked token is ever reused, assume theft and revoke the whole family.
+
+const refreshCookieOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    //strict bcz we dont have any cross site navigation
+    path: '/api/auth',
+};
+
+const setRefreshCookie = (res, token) => {
+    res.cookie('refreshToken', token, { ...refreshCookieOptions, maxAge: REFRESH_TOKEN_TTL_MS });
+};
+
+const createSession = async (db, userId) => {
+    const familyId = randomUUID();
     const accessToken = createAccessToken(userId);
     const refreshToken = createRefreshToken(userId, familyId);
 
-    await prisma.refreshToken.create({
+    await db.refreshToken.create({
         data: {
             tokenHash: hashRefreshToken(refreshToken),
             familyId,
@@ -51,22 +69,19 @@ export const registerUser = asyncHandler(async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    const user = await prisma.user.create({
-        data: {
-            name,
-            email: normalizedEmail,
-            password: hashedPassword,
-        },
-        select: {
-            id: true,
-            name: true,
-            email: true,
-        },
+    const { user, accessToken, refreshToken } = await prisma.$transaction(async (tx) => {
+        const user = await tx.user.create({
+            data: { name, email: normalizedEmail, password: hashedPassword },
+            select: { id: true, name: true, email: true },
+        });
+        const session = await createSession(tx, user.id);
+        return { user, ...session };
     });
 
+    setRefreshCookie(res, refreshToken);
     res.status(201).json({
         status: 'success',
-        data: user,
+        data: { user, accessToken },
     });
 })
 
@@ -89,8 +104,9 @@ export const loginUser = asyncHandler(async (req, res) => {
         throw new ApiError(401, 'Invalid email or password');
     }
 
-    const tokens = await createTokenPair(user.id, randomUUID());
+    const { accessToken, refreshToken } = await createSession(prisma, user.id);
 
+    setRefreshCookie(res, refreshToken);
     res.status(200).json({
         status: 'success',
         message: 'Login successful',
@@ -100,13 +116,13 @@ export const loginUser = asyncHandler(async (req, res) => {
                 name: user.name,
                 email: user.email,
             },
-            ...tokens,
+            accessToken,
         },
     });
 })
 
 export const refreshTokens = asyncHandler(async (req, res) => {
-    const { refreshToken } = req.body || {};
+    const { refreshToken } = req.cookies;
     if (typeof refreshToken !== 'string' || !refreshToken) {
         throw new ApiError(401, 'Refresh token is required');
     }
@@ -172,17 +188,15 @@ export const refreshTokens = asyncHandler(async (req, res) => {
         throw new ApiError(401, 'Refresh token is invalid or has already been used');
     }
 
+    setRefreshCookie(res, nextRefreshToken);
     res.status(200).json({
         status: 'success',
-        data: {
-            accessToken: nextAccessToken,
-            refreshToken: nextRefreshToken,
-        },
+        data: { accessToken: nextAccessToken },
     });
 });
 
 export const logoutUser = asyncHandler(async (req, res) => {
-    const { refreshToken } = req.body || {};
+    const { refreshToken } = req.cookies;
     if (typeof refreshToken !== 'string' || !refreshToken) {
         throw new ApiError(400, 'Refresh token is required');
     }
@@ -198,5 +212,6 @@ export const logoutUser = asyncHandler(async (req, res) => {
         });
     }
 
+    res.clearCookie('refreshToken', refreshCookieOptions);
     res.status(204).end();
 });

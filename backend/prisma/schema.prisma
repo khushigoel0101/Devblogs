@@ -32,6 +32,7 @@ model RefreshToken {
   revokedAt DateTime?
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  //cascade delete: if a user is deleted, all their refresh tokens are deleted too
 
   @@index([familyId])
 }
