@@ -1,5 +1,7 @@
 import {Router} from 'express';
 import cookieParser from 'cookie-parser';
+import validate from '../middlewares/validate.js';
+import { loginSchema, registerSchema } from '../validators/authSchema.js';
 import ApiError from '../utils/ApiError.js';
 import {loginUser, logoutUser, refreshTokens, registerUser} from '../controllers/authControllers.js';
 
@@ -15,8 +17,8 @@ router.use((req, res, next) => {
 });
 router.use(cookieParser());
 
-router.post('/register', registerUser);
-router.post('/login', loginUser);
+router.post('/register', validate(registerSchema), registerUser);
+router.post('/login', validate(loginSchema), loginUser);
 router.post('/refresh', refreshTokens);
 router.post('/logout', logoutUser);
 

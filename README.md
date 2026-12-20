@@ -3,6 +3,8 @@ A site to post blogs about what you learnt or would learn to love specifically i
 
 ## Authentication
 
+Registration accepts exactly `name`, `email` and `password`. Names are trimmed and must be 2–50 characters long. New passwords must be at least 8 characters and at most 72 UTF-8 bytes, with an uppercase ASCII letter, lowercase ASCII letter, digit and a character outside those groups. Login accepts only `email` and `password` and permits older credentials. Both endpoints normalize email and preserve password whitespace.
+
 Configure `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET` with separate, strong random values in the backend environment, along with `DATABASE_URL`.
 
 Send `X-CSRF-Protection: 1` on all four POST requests. The API assumes a same-origin browser client. Keep CORS restricted to trusted origins because the CSRF check relies on browsers requiring a preflight for this header.

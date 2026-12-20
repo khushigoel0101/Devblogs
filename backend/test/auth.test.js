@@ -36,7 +36,7 @@ async function setupAuth(t) {
             body: JSON.stringify(body),
         });
 
-    const credentials = { name: 'Test', email, password: randomUUID() };
+    const credentials = { name: 'Test', email, password: 'Aa1!' + randomUUID() };
     return { post, credentials, prisma };
 }
 
@@ -54,6 +54,15 @@ test('concurrent registrations for one email create one account and one session'
     assert.equal((await duplicate.json()).message, 'User with this email already exists');
     assert.equal(await prisma.user.count({ where: { email: { equals: email, mode: 'insensitive' } } }), 1);
     assert.equal(await prisma.refreshToken.count({ where: { user: { email } } }), 1);
+});
+
+test('invalid registration returns 400 before any database write', integration, async (t) => {
+    const { post, credentials, prisma } = await setupAuth(t);
+    const response = await post('register', null, { ...credentials, role: 'ADMIN' });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).message, 'Validation error');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(await prisma.user.count({ where: { email: credentials.email } }), 0);
 });
 
 test('auth cookie lifecycle', integration, async (t) => {
@@ -84,7 +93,9 @@ test('auth cookie lifecycle', integration, async (t) => {
     assert.equal((await post('refresh', original)).status, 401);
     assert.equal((await post('refresh', rotated)).status, 401);
 
-    const login = await readSession(await post('login', null, credentials), 200);
+    const login = await readSession(await post('login', null, {
+        email: credentials.email, password: credentials.password,
+    }), 200);
     const logout = await post('logout', login);
     assert.equal(logout.status, 204);
     assert.match(logout.headers.get('set-cookie'), /^refreshToken=; Path=\/api\/auth; Expires=.*1970/);

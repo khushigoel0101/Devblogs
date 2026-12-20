@@ -46,20 +46,7 @@ const createSession = async (db, userId) => {
 };
 
 export const registerUser = asyncHandler(async (req, res) => {
-   const { name, email, password } = req.body || {};
-
-   if(typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password){
-      throw new ApiError(400, 'Please provide name, email and password');
-   }
-   if(password.length < 6){
-      throw new ApiError(400, 'Password must be at least 6 characters');
-   }
-   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
-      throw new ApiError(400, 'Please provide a valid email address');
-   }
-
-   const normalizedEmail = email.trim().toLowerCase();
-
+    const { name, email, password } = req.body;
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const { user, accessToken, refreshToken } = await prisma.$transaction(async (tx) => {
@@ -67,7 +54,7 @@ export const registerUser = asyncHandler(async (req, res) => {
         let user;
         try {
             user = await tx.user.create({
-                data: { name, email: normalizedEmail, password: hashedPassword },
+                data: { name, email, password: hashedPassword },
                 select: { id: true, name: true, email: true },
             });
         } catch (error) {
@@ -89,14 +76,9 @@ export const registerUser = asyncHandler(async (req, res) => {
 })
 
 export const loginUser = asyncHandler(async (req, res) => {
-    const { email, password } = req.body || {};
-    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
-        throw new ApiError(400, 'Please provide email and password');
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
+    const { email, password } = req.body;
     const user = await prisma.user.findUnique({
-        where: { email: normalizedEmail }
+        where: { email }
     });
     if(!user){
         throw new ApiError(401, 'Invalid email or password');
