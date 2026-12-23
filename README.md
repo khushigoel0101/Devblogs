@@ -24,4 +24,25 @@ const response = await fetch('/api/auth/refresh', {
 
 Protect API routes with the `requireAuth` middleware and send the access token as `Authorization: Bearer <token>`. Apply the new database migration before using refresh or logout endpoints.
 
-To run the auth integration test, set `TEST_DATABASE_URL` to a separate PostgreSQL database with the migrations applied and run `npm test` from `backend`. The test skips when this variable is absent.
+## Browsing posts
+
+`GET /api/posts?limit=20` is public. It returns published post summaries ordered by creation time and then ID, both descending. Each summary includes `id`, `title`, `createdAt`, public author fields (`id` and `name`) and tags. The default limit is 20 and valid limits are integers from 1 through 50.
+
+Read the summaries from `data`. To continue, send the returned `nextCursor` as the `cursor` query parameter. Stop when it is null. Invalid pagination parameters return HTTP 400.
+
+## Creating posts
+
+Apply the post tag and feed index migrations and regenerate Prisma Client before running the API. Send `POST /api/posts` with `Authorization: Bearer <accessToken>` and `Content-Type: application/json`.
+
+```json
+{
+  "title": "My first post",
+  "content": "Learning about database indexes.",
+  "tags": ["PostgreSQL", "Databases"],
+  "published": false
+}
+```
+
+Only title and content are required. Posts default to drafts with no tags. The server sets the author from the access token. A successful request returns HTTP 201 with the post in `data`, including normalized tags as an array of objects with a `name` field.
+
+To run integration tests, set `TEST_DATABASE_URL` to a separate PostgreSQL database with the migrations applied and run `npm test` from `backend`. Database tests skip when this variable is absent.
