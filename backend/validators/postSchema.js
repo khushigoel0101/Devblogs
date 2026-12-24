@@ -1,10 +1,15 @@
 import { z } from 'zod';
 
+export const postIdSchema = z.string()
+    .regex(/^[1-9]\d*$/, 'Post ID must be a positive integer')
+    .transform(Number)
+    .pipe(z.int().max(2147483647));
+
 const cursorSchema = z.string().max(35)
     .transform(value => value.split('_'))
     .pipe(z.tuple([
         z.iso.datetime({ precision: 3 }),
-        z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().max(2147483647)),
+        postIdSchema,
     ]))
     .transform(([time, id]) => ({ createdAt: new Date(time), id }));
 

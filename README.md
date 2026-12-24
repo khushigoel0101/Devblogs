@@ -30,6 +30,10 @@ Protect API routes with the `requireAuth` middleware and send the access token a
 
 Read the summaries from `data`. To continue, send the returned `nextCursor` as the `cursor` query parameter. Stop when it is null. Invalid pagination parameters return HTTP 400.
 
+## Reading a post
+
+`GET /api/posts/:postId` returns full content, timestamps, publication status, public author details and tags. Guests can read published posts. To read your draft, include `Authorization: Bearer <accessToken>`. Hidden drafts and missing posts return 404. Invalid IDs return 400 and invalid credentials return 401.
+
 ## Creating posts
 
 Apply the post tag and feed index migrations and regenerate Prisma Client before running the API. Send `POST /api/posts` with `Authorization: Bearer <accessToken>` and `Content-Type: application/json`.

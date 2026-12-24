@@ -1,6 +1,7 @@
 import prisma from '../config/db.js';
 import asyncHandler from '../utils/asyncHandler.js';
-import { listPostsSchema } from '../validators/postSchema.js';
+import { listPostsSchema, postIdSchema } from '../validators/postSchema.js';
+import ApiError from '../utils/ApiError.js';
 
 export const listPosts = asyncHandler(async (req, res) => {
     const { limit, cursor } = listPostsSchema.parse(req.query);
@@ -66,6 +67,47 @@ export const createPost = asyncHandler(async (req, res) => {
     }
 
     res.status(201).json({
+        status: 'success',
+        data: post
+    });
+});
+
+export const getPostById = asyncHandler(async (req, res) => {
+    const postId = postIdSchema.parse(req.params.postId);
+
+    const visibility = req.user
+        ? {
+            OR: [
+                { published: true },
+                { authorId: req.user.id }
+            ]
+        }
+        : {
+            published: true
+        };
+
+    const post = await prisma.post.findFirst({
+        where: {
+            id: postId,
+            ...visibility
+        },
+        select: {
+            id: true,
+            title: true,
+            content: true,
+            published: true,
+            createdAt: true,
+            updatedAt: true,
+            author: { select: { id: true, name: true } },
+            tags: { select: { name: true }, orderBy: { name: 'asc' } },
+        },
+    });
+
+    if (!post) {
+        throw new ApiError(404, 'Post not found');
+    }
+
+    res.status(200).json({
         status: 'success',
         data: post
     });
