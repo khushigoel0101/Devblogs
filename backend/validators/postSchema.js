@@ -13,6 +13,12 @@ const cursorSchema = z.string().max(35)
     ]))
     .transform(([time, id]) => ({ createdAt: new Date(time), id }));
 
+export const titleSchema = z.string().trim()
+    .min(5, 'Title must be at least 5 characters')
+    .max(150, 'Title must be at most 150 characters');
+
+export const contentSchema = z.string()
+    .min(10, 'Content must be at least 10 characters');
 export const listPostsSchema = z.strictObject({
     limit: z.string().regex(/^[1-9]\d?$/).transform(Number).pipe(z.int().max(50)).default(20),
     cursor: cursorSchema.optional(),
@@ -35,10 +41,18 @@ export const tagsSchema = z.array(
 );
 
 export const createPostSchema = z.strictObject({
-    title: z.string().trim()
-        .min(5, 'Title must be at least 5 characters')
-        .max(150, 'Title must be at most 150 characters'),
-    content: z.string().min(10, 'Content must be at least 10 characters'),
+    title: titleSchema,
+    content: contentSchema,
     tags: tagsSchema.default([]),
     published: z.boolean().default(false),
 });
+
+export const updatePostSchema = z.strictObject({
+    title: titleSchema.optional(),
+    content: contentSchema.optional(),
+    tags: tagsSchema.optional(),
+    published: z.boolean().optional(),
+}).refine(
+    data => Object.keys(data).some(key => data[key] !== undefined),
+    'At least one field must be provided for update'
+);

@@ -1,20 +1,6 @@
-import bcrypt from 'bcryptjs';
-import { randomUUID } from 'node:crypto';
-import prisma from '../config/db.js';
+import * as authService from '../services/authService.js';
 import asyncHandler from '../utils/asyncHandler.js';
-import ApiError from '../utils/ApiError.js';
-import {
-    createAccessToken,
-    createRefreshToken,
-    getRefreshTokenExpiry,
-    hashRefreshToken,
-    REFRESH_TOKEN_TTL_MS,
-    verifyRefreshToken,
-} from '../utils/authTokens.js';
-
-//Access token: short-lived JWT (about 15 min), sent in the Authorization header. It's stateless, so no DB lookup is needed per request.
-// The seven-day refresh JWT travels only in an HttpOnly cookie. Store only its hash.
-//Rotation: every refresh issues a new refresh token and revokes the old one. If a revoked token is ever reused, assume theft and revoke the whole family.
+import { REFRESH_TOKEN_TTL_MS } from '../utils/authTokens.js';
 
 const refreshCookieOptions = {
     httpOnly: true,
@@ -28,175 +14,30 @@ const setRefreshCookie = (res, token) => {
     res.cookie('refreshToken', token, { ...refreshCookieOptions, maxAge: REFRESH_TOKEN_TTL_MS });
 };
 
-const createSession = async (db, userId) => {
-    const familyId = randomUUID();
-    const accessToken = createAccessToken(userId);
-    const refreshToken = createRefreshToken(userId, familyId);
-
-    await db.refreshToken.create({
-        data: {
-            tokenHash: hashRefreshToken(refreshToken),
-            familyId,
-            userId,
-            expiresAt: getRefreshTokenExpiry(),
-        },
-    });
-
-    return { accessToken, refreshToken };
-};
-
 export const registerUser = asyncHandler(async (req, res) => {
-    const { name, email, password } = req.body;
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const { user, accessToken, refreshToken } = await prisma.$transaction(async (tx) => {
-        // Concurrent requests can both pass a lookup. Let the unique index decide.
-        let user;
-        try {
-            user = await tx.user.create({
-                data: { name, email, password: hashedPassword },
-                select: { id: true, name: true, email: true },
-            });
-        } catch (error) {
-            const constraint = error.meta?.driverAdapterError?.cause?.constraint;
-            if (error.code === 'P2002' && constraint?.index === 'User_email_key') {
-                throw new ApiError(409, 'User with this email already exists');
-            }
-            throw error;
-        }
-        const session = await createSession(tx, user.id);
-        return { user, ...session };
-    });
-
+    const { user, accessToken, refreshToken } = await authService.registerUser(req.body);
     setRefreshCookie(res, refreshToken);
-    res.status(201).json({
-        status: 'success',
-        data: { user, accessToken },
-    });
-})
+    res.status(201).json({ status: 'success', data: { user, accessToken } });
+});
 
 export const loginUser = asyncHandler(async (req, res) => {
-    const { email, password } = req.body;
-    const user = await prisma.user.findUnique({
-        where: { email }
-    });
-    if(!user){
-        throw new ApiError(401, 'Invalid email or password');
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-    if(!isPasswordValid){
-        throw new ApiError(401, 'Invalid email or password');
-    }
-
-    const { accessToken, refreshToken } = await createSession(prisma, user.id);
-
+    const { user, accessToken, refreshToken } = await authService.loginUser(req.body);
     setRefreshCookie(res, refreshToken);
     res.status(200).json({
         status: 'success',
         message: 'Login successful',
-        data: {
-            user: {
-                id: user.id,
-                name: user.name,
-                email: user.email,
-            },
-            accessToken,
-        },
-    });
-})
-
-export const refreshTokens = asyncHandler(async (req, res) => {
-    const { refreshToken } = req.cookies;
-    if (typeof refreshToken !== 'string' || !refreshToken) {
-        throw new ApiError(401, 'Refresh token is required');
-    }
-
-    const { userId, familyId } = verifyRefreshToken(refreshToken);
-    const tokenHash = hashRefreshToken(refreshToken);
-    const now = new Date();
-    const nextRefreshToken = createRefreshToken(userId, familyId);
-    const nextAccessToken = createAccessToken(userId);
-    const nextTokenHash = hashRefreshToken(nextRefreshToken);
-
-    const result = await prisma.$transaction(async (transaction) => {
-        const storedToken = await transaction.refreshToken.findUnique({
-            where: { tokenHash },
-        });
-
-        if (!storedToken || storedToken.userId !== userId || storedToken.familyId !== familyId) {
-            return { status: 'invalid' };
-        }
-
-        if (storedToken.expiresAt <= now) {
-            return { status: 'expired' };
-        }
-
-        if (storedToken.revokedAt) {
-            await transaction.refreshToken.updateMany({
-                where: { familyId, revokedAt: null },
-                data: { revokedAt: now },
-            });
-            return { status: 'reused' };
-        }
-
-        const claimedToken = await transaction.refreshToken.updateMany({
-            where: {
-                id: storedToken.id,
-                tokenHash,
-                revokedAt: null,
-                expiresAt: { gt: now },
-            },
-            data: { revokedAt: now },
-        });
-
-        if (claimedToken.count !== 1) {
-            await transaction.refreshToken.updateMany({
-                where: { familyId, revokedAt: null },
-                data: { revokedAt: now },
-            });
-            return { status: 'reused' };
-        }
-
-        await transaction.refreshToken.create({
-            data: {
-                tokenHash: nextTokenHash,
-                familyId,
-                userId,
-                expiresAt: getRefreshTokenExpiry(),
-            },
-        });
-        return { status: 'rotated' };
-    });
-
-    if (result.status !== 'rotated') {
-        throw new ApiError(401, 'Refresh token is invalid or has already been used');
-    }
-
-    setRefreshCookie(res, nextRefreshToken);
-    res.status(200).json({
-        status: 'success',
-        data: { accessToken: nextAccessToken },
+        data: { user, accessToken },
     });
 });
 
+export const refreshTokens = asyncHandler(async (req, res) => {
+    const { accessToken, refreshToken } = await authService.refreshTokens(req.cookies.refreshToken);
+    setRefreshCookie(res, refreshToken);
+    res.status(200).json({ status: 'success', data: { accessToken } });
+});
+
 export const logoutUser = asyncHandler(async (req, res) => {
-    const { refreshToken } = req.cookies;
-    if (typeof refreshToken !== 'string' || !refreshToken) {
-        throw new ApiError(400, 'Refresh token is required');
-    }
-
-    const storedToken = await prisma.refreshToken.findUnique({
-        where: { tokenHash: hashRefreshToken(refreshToken) },
-        select: { familyId: true },
-    });
-    if (storedToken) {
-        await prisma.refreshToken.updateMany({
-            where: { familyId: storedToken.familyId, revokedAt: null },
-            data: { revokedAt: new Date() },
-        });
-    }
-
+    await authService.logoutUser(req.cookies.refreshToken);
     res.clearCookie('refreshToken', refreshCookieOptions);
     res.status(204).end();
 });

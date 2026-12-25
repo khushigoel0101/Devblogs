@@ -49,4 +49,10 @@ Apply the post tag and feed index migrations and regenerate Prisma Client before
 
 Only title and content are required. Posts default to drafts with no tags. The server sets the author from the access token. A successful request returns HTTP 201 with the post in `data`, including normalized tags as an array of objects with a `name` field.
 
+## Editing posts
+
+Send `PATCH /api/posts/:postId` as the author with a Bearer access token and a JSON body containing at least one of `title`, `content`, `tags` or `published`. Omitted fields stay unchanged. A supplied tag list replaces all links. For example, `{"published":false,"tags":[]}` unpublishes the post and clears its tags. The endpoint returns the updated post with HTTP 200. Missing posts and posts owned by someone else both return 404.
+
+## Tests
+
 To run integration tests, set `TEST_DATABASE_URL` to a separate PostgreSQL database with the migrations applied and run `npm test` from `backend`. Database tests skip when this variable is absent.

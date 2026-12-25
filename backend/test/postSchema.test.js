@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPostSchema, listPostsSchema, tagsSchema } from '../validators/postSchema.js';
+import { createPostSchema, listPostsSchema, tagsSchema, updatePostSchema } from '../validators/postSchema.js';
 
 test('feed limits default to 20 and accept 1 through 50', () => {
     assert.equal(listPostsSchema.parse({}).limit, 20);
@@ -13,6 +13,35 @@ test('feed limits default to 20 and accept 1 through 50', () => {
 });
 
 const post = { title: '  Hello  ', content: '0123456789' };
+
+for (const [input, expected] of [
+    [{ title: post.title }, { title: 'Hello' }],
+    [{ content: post.content }, { content: post.content }],
+    [{ published: false }, { published: false }],
+    [{ tags: [] }, { tags: [] }],
+    [{ tags: [' JS ', 'js'], published: true }, { tags: ['js'], published: true }],
+]) {
+    test(`updates only supplied fields for ${JSON.stringify(input)}`, () => {
+        assert.deepEqual(updatePostSchema.parse(input), expected);
+    });
+}
+
+test('rejects updates with no defined fields', () => {
+    for (const input of [{}, { title: undefined }]) {
+        const result = updatePostSchema.safeParse(input);
+        assert.equal(result.success, false);
+        assert.equal(result.error.issues[0].message, 'At least one field must be provided for update');
+    }
+});
+
+for (const input of [
+    { title: 'Hi' }, { content: 'short' }, { tags: null }, { published: 'false' },
+    { title: 'Valid title', authorId: 5 },
+]) {
+    test(`rejects invalid update ${JSON.stringify(input)}`, () => {
+        assert.equal(updatePostSchema.safeParse(input).success, false);
+    });
+}
 
 test('omitting tags and published produces an untagged draft', () => {
     assert.deepEqual(createPostSchema.parse(post), {
