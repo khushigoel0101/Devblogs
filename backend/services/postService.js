@@ -1,6 +1,26 @@
 import prisma from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 
+const POST_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Compare values directly so pagination survives removal of the cursor row.
+function afterCursor(field, cursor) {
+    if (!cursor) return {};
+    return {
+        OR: [
+            { [field]: { lt: cursor.timestamp } },
+            { [field]: cursor.timestamp, id: { lt: cursor.id } },
+        ],
+    };
+}
+
+function buildPage(posts, limit, field) {
+    const data = posts.slice(0, limit);
+    const last = data.at(-1);
+    const nextCursor = posts.length > limit ? `${last[field].toISOString()}_${last.id}` : null;
+    return { data, nextCursor };
+}
+
 const connectTags = tags => [...tags].sort().map(name => ({
     where: { name },
     create: { name },
@@ -22,11 +42,7 @@ export async function listPosts({ limit, cursor }) {
         where: {
             published: true,
             deletedAt: null,
-            // Continue below the last (createdAt, id) pair, even if that post was deleted.
-            OR: cursor ? [
-                { createdAt: { lt: cursor.createdAt } },
-                { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-            ] : undefined,
+            ...afterCursor('createdAt', cursor),
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: limit + 1,
@@ -39,10 +55,30 @@ export async function listPosts({ limit, cursor }) {
         },
     });
 
-    const data = posts.slice(0, limit);
-    const last = data.at(-1);
-    const nextCursor = posts.length > limit ? `${last.createdAt.toISOString()}_${last.id}` : null;
-    return { data, nextCursor };
+    return buildPage(posts, limit, 'createdAt');
+}
+
+export async function listMyPosts(authorId, { limit, cursor, status }) {
+    const posts = await prisma.post.findMany({
+        where: {
+            authorId,
+            deletedAt: null,
+            ...(status !== undefined && { published: status === 'published' }),
+            ...afterCursor('createdAt', cursor),
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select: {
+            id: true,
+            title: true,
+            published: true,
+            createdAt: true,
+            updatedAt: true,
+            tags: { select: { name: true }, orderBy: { name: 'asc' } },
+        },
+    });
+
+    return buildPage(posts, limit, 'createdAt');
 }
 
 export async function createPost(authorId, { title, content, tags, published }) {
@@ -136,7 +172,7 @@ export async function deletePost(postId, authorId) {
 }
 
 export async function restorePost(postId, authorId) {
-    const cutoffDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const cutoffDate = new Date(Date.now() - POST_RETENTION_MS);
 
     return prisma.post.update({
         where: {
@@ -166,7 +202,7 @@ async function deleteExpiredPostBatch(tx, cutoffDate) {
 }
 
 export async function cleanupDeletedPosts() {
-    const cutoffDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const cutoffDate = new Date(Date.now() - POST_RETENTION_MS);
     let total = 0;
 
     while (true) {
@@ -183,4 +219,55 @@ export async function cleanupDeletedPosts() {
         total += count;
         if (count < CLEANUP_BATCH_SIZE) return total;
     }
+}
+
+export async function getDeletedPosts(authorId, { limit, cursor }) {
+    const cutoffDate = new Date(Date.now() - POST_RETENTION_MS);
+
+    const posts = await prisma.post.findMany({
+        where: {
+            authorId,
+            deletedAt: { gt: cutoffDate },
+            ...afterCursor('deletedAt', cursor),
+        },
+        orderBy: [{ deletedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select: {
+            id: true,
+            title: true,
+            deletedAt: true,
+            tags: { select: { name: true }, orderBy: { name: 'asc' } }
+        }
+    });
+
+    const { data, nextCursor } = buildPage(posts, limit, 'deletedAt');
+    return {
+        data: data.map(post => ({
+            ...post,
+            expiresAt: new Date(post.deletedAt.getTime() + POST_RETENTION_MS),
+        })),
+        nextCursor,
+    };
+}
+
+export async function searchPosts({ q, limit, cursor }) {
+    const tagFilter = { tags: { some: { name: q } } };
+    // Prisma uses ILIKE for contains. Treat pattern characters as literal text.
+    const textFilter = { contains: q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' };
+    const searchFilter = q.length < 3
+        ? tagFilter
+        : { OR: [{ title: textFilter }, { content: textFilter }, tagFilter] };
+
+    const posts = await prisma.post.findMany({
+        where: {
+            published: true,
+            deletedAt: null,
+            AND: [searchFilter, afterCursor('createdAt', cursor)],
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select: { id: true, title: true, createdAt: true },
+    });
+
+    return buildPage(posts, limit, 'createdAt');
 }

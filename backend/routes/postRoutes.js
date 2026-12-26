@@ -1,5 +1,7 @@
 import { Router } from 'express';
-import { createPost, deletePost, getPostById, listPosts, restorePost, updatePost } from '../controllers/postController.js';
+import {
+    createPost, deletePost, getDeletedPosts, getPostById, listMyPosts, listPosts, restorePost, searchPosts, updatePost,
+} from '../controllers/postController.js';
 import optionalAuth from '../middlewares/optionalAuth.js';
 import requireAuth from '../middlewares/requireAuth.js';
 import validate from '../middlewares/validate.js';
@@ -7,12 +9,16 @@ import { createPostSchema, updatePostSchema } from '../validators/postSchema.js'
 
 const router = Router();
 
-router.get('/', listPosts);
-router.get('/:postId', (req, res, next) => {
-    // A draft and its 404 response are specific to the current reader.
+const privateResponse = (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();
-}, optionalAuth, getPostById);
+};
+
+router.get('/', listPosts);
+router.get('/search', searchPosts);
+router.get('/me', privateResponse, requireAuth, listMyPosts);
+router.get('/trash', privateResponse, requireAuth, getDeletedPosts);
+router.get('/:postId', privateResponse, optionalAuth, getPostById);
 router.post('/', requireAuth, validate(createPostSchema), createPost);
 router.patch('/:postId', requireAuth, validate(updatePostSchema), updatePost);
 router.delete('/:postId', requireAuth, deletePost);

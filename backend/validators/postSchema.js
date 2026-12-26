@@ -11,7 +11,7 @@ const cursorSchema = z.string().max(35)
         z.iso.datetime({ precision: 3 }),
         postIdSchema,
     ]))
-    .transform(([time, id]) => ({ createdAt: new Date(time), id }));
+    .transform(([time, id]) => ({ timestamp: new Date(time), id }));
 
 export const titleSchema = z.string().trim()
     .min(5, 'Title must be at least 5 characters')
@@ -56,3 +56,15 @@ export const updatePostSchema = z.strictObject({
     data => Object.keys(data).some(key => data[key] !== undefined),
     'At least one field must be provided for update'
 );
+
+export const listMyPostsSchema = listPostsSchema.extend({
+    status: z.enum(['draft', 'published']).optional(),
+});
+
+export const searchPostsSchema = listPostsSchema.extend({
+    q: z.string()
+        .trim()
+        .toLowerCase()
+        .min(1, 'Search query cannot be empty')
+        .max(100, 'Search query must be at most 100 characters'),
+});

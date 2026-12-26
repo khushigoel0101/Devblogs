@@ -1,9 +1,21 @@
 import * as postService from '../services/postService.js';
 import asyncHandler from '../utils/asyncHandler.js';
-import { listPostsSchema, postIdSchema } from '../validators/postSchema.js';
+import { listMyPostsSchema, listPostsSchema, postIdSchema, searchPostsSchema } from '../validators/postSchema.js';
 
 export const listPosts = asyncHandler(async (req, res) => {
     const { data, nextCursor } = await postService.listPosts(listPostsSchema.parse(req.query));
+    res.json({ status: 'success', data, nextCursor });
+});
+
+export const searchPosts = asyncHandler(async (req, res) => {
+    const query = searchPostsSchema.parse(req.query);
+    const { data, nextCursor } = await postService.searchPosts(query);
+    res.json({ status: 'success', data, nextCursor });
+});
+
+export const listMyPosts = asyncHandler(async (req, res) => {
+    const page = listMyPostsSchema.parse(req.query);
+    const { data, nextCursor } = await postService.listMyPosts(req.user.id, page);
     res.json({ status: 'success', data, nextCursor });
 });
 
@@ -45,5 +57,15 @@ export const restorePost = asyncHandler(async (req, res) => {
     res.status(200).json({
         status: 'success',
         data: restoredPost
+    });
+});
+
+export const getDeletedPosts = asyncHandler(async (req, res) => {
+    const page = listPostsSchema.parse(req.query);
+    const { data, nextCursor } = await postService.getDeletedPosts(req.user.id, page);
+    res.status(200).json({
+        status: 'success',
+        data,
+        nextCursor
     });
 });

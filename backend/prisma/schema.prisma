@@ -50,7 +50,7 @@ model Post {
   deletedAt DateTime?
   @@index([published, createdAt])
   @@index([authorId, published, createdAt])
-  @@index([deletedAt])
+  @@index([deletedAt, id])
 }
 
 model Tag {

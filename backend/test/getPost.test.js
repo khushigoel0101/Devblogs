@@ -55,6 +55,129 @@ async function setupPost(t) {
     return { db, url, patch, get, author, ownerToken, readerToken, draft, tag, newTag };
 }
 
+test('GET /search rejects invalid search and pagination inputs', integration, async t => {
+    const { get } = await setupPost(t);
+    for (const query of ['', 'q=+++', 'q=js&limit=51', 'q=js&cursor=invalid', 'q=js&published=false']) {
+        assert.equal((await get(`search?${query}`)).status, 400, query);
+    }
+});
+
+test('GET /search keeps public matches across pages and uses exact tags for short terms', integration, async t => {
+    const { db, get, author, draft, tag } = await setupPost(t);
+    const search = async query => {
+        const response = await get(`search?${new URLSearchParams(query)}`);
+        assert.equal(response.status, 200);
+        const page = await response.json();
+        assert.equal(page.status, 'success');
+        return page;
+    };
+    const create = fields => db.post.create({
+        data: {
+            authorId: author.id, createdAt: draft.createdAt, published: true,
+            title: 'Unrelated', content: 'Other content', ...fields,
+        },
+    });
+    const tagged = await create({ tags: { connect: { name: tag } } });
+    const body = await create({ content: 'About ' + tag.toUpperCase() });
+    const textOnly = await create({ title: 'AI and databases' });
+    const title = await create({ title: tag.toUpperCase() + ' tutorial' });
+    await create({ title: tag, deletedAt: new Date() });
+
+    const first = await search({ q: tag, limit: '1' });
+    assert.equal(first.nextCursor, `${title.createdAt.toISOString()}_${title.id}`);
+    assert.deepEqual(first.data.map(post => post.id), [title.id]);
+    const last = await search({ q: tag, cursor: first.nextCursor });
+    assert.deepEqual(last.data.map(post => post.id), [body.id, tagged.id]);
+    assert.equal(last.nextCursor, null);
+
+    const existing = await db.tag.findUnique({ where: { name: 'ai' } });
+    const ai = existing ?? await db.tag.create({ data: { name: 'ai' } });
+    try {
+        const shortTag = await create({ tags: { connect: { id: ai.id } } });
+        const matches = await search({ q: ' AI ' });
+        assert.ok(matches.data.some(post => post.id === shortTag.id));
+        assert.ok(!matches.data.some(post => post.id === textOnly.id));
+    } finally {
+        if (!existing) await db.tag.delete({ where: { id: ai.id } });
+    }
+    const literal = await create({ title: tag + '_100%' });
+    await create({ title: tag + 'x1000' });
+    assert.deepEqual((await search({ q: tag + '_100%' })).data.map(post => post.id), [literal.id]);
+});
+
+test('GET /me lists only active posts by the authenticated author and filters by status', integration, async t => {
+    const { db, get, author, ownerToken, readerToken, draft, tag } = await setupPost(t);
+    const create = fields => db.post.create({
+        data: { authorId: author.id, title: 'Dashboard post', content: 'Article body', createdAt: draft.createdAt, ...fields },
+    });
+    const published = await create({ published: true });
+    await create({ deletedAt: new Date() });
+
+    assert.equal((await get('me')).status, 401);
+    assert.equal((await get('me?status=archived', ownerToken)).status, 400);
+    assert.equal((await get('me?authorId=1', ownerToken)).status, 400);
+    const other = await get('me', readerToken);
+    assert.deepEqual(await other.json(), { status: 'success', data: [], nextCursor: null });
+
+    const response = await get('me?limit=1', ownerToken);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const page = await response.json();
+    assert.deepEqual(page.data.map(post => post.id), [published.id]);
+    assert.equal(page.nextCursor, `${published.createdAt.toISOString()}_${published.id}`);
+    const next = await get(`me?limit=1&cursor=${page.nextCursor}`, ownerToken);
+    const last = await next.json();
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual(last.data, [{
+        id: draft.id, title: draft.title, published: false, tags: [{ name: tag }],
+        createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString(),
+    }]);
+    for (const [status, expected] of [['draft', draft], ['published', published]]) {
+        const filtered = await get(`me?status=${status}`, ownerToken);
+        const result = await filtered.json();
+        assert.deepEqual(result.data.map(post => post.id), [expected.id]);
+        assert.equal(result.nextCursor, null);
+    }
+});
+
+test('GET /trash is private and paginates recoverable posts by deletion time and ID', integration, async t => {
+    const { db, get, author, ownerToken, readerToken, draft } = await setupPost(t);
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const retention = 30 * 86400000;
+    const cutoff = now - retention;
+    const deleted = time => db.post.create({
+        data: { authorId: author.id, title: draft.title, content: draft.content, deletedAt: new Date(time) },
+    });
+    const first = await deleted(now);
+    const second = await deleted(now);
+    const older = await deleted(cutoff + 1);
+    await deleted(cutoff);
+    await deleted(cutoff - 1);
+
+    assert.equal((await get('trash')).status, 401);
+    assert.equal((await get('trash?cursor=invalid', ownerToken)).status, 400);
+    assert.equal((await get('trash?limit=51', ownerToken)).status, 400);
+    const other = await get('trash', readerToken);
+    assert.deepEqual(await other.json(), { status: 'success', data: [], nextCursor: null });
+
+    const response = await get('trash?limit=1', ownerToken);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const page = await response.json();
+    assert.deepEqual(page.data.map(post => post.id), [second.id]);
+    assert.equal(page.data[0].expiresAt, new Date(now + retention).toISOString());
+    assert.equal(page.nextCursor, `${second.deletedAt.toISOString()}_${second.id}`);
+
+    // The cursor must remain usable if the last post on the page leaves the trash.
+    await db.post.update({ where: { id: second.id }, data: { deletedAt: null } });
+    const next = await get(`trash?limit=2&cursor=${page.nextCursor}`, ownerToken);
+    const last = await next.json();
+    assert.deepEqual(last.data.map(post => post.id), [first.id, older.id]);
+    assert.equal(last.data[1].expiresAt, new Date(now + 1).toISOString());
+    assert.equal(last.nextCursor, null);
+});
+
 test('only the owner can restore a post before 30 days and it returns as a draft', integration, async t => {
     const { db, url, get, draft, ownerToken, readerToken, tag } = await setupPost(t);
     const now = Date.now();

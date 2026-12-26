@@ -49,11 +49,27 @@ Apply the post tag and feed index migrations and regenerate Prisma Client before
 
 Only title and content are required. Posts default to drafts with no tags. The server sets the author from the access token. A successful request returns HTTP 201 with the post in `data`, including normalized tags as an array of objects with a `name` field.
 
+## Public post search
+
+Use `GET /api/posts/search?q=javascript&limit=10` without authentication. Only published posts outside the trash appear. The trimmed query must contain 1–100 characters. One or two characters match exact tags only. Longer queries also match text anywhere in the title or content, ignoring case. URL-encode special characters, for example `q=C%23` for C#.
+
+Results contain `id`, `title` and `createdAt`, newest first. Keep the same query and pass `nextCursor` as `cursor` until it is null. The default limit is 20 and the maximum is 50.
+
+## Author dashboard
+
+Send `GET /api/posts/me` with a Bearer access token to list your active drafts and published posts, newest first. Use `?status=draft` or `?status=published` to narrow the list. Each item in `data` includes `id`, `title`, `published`, `createdAt`, `updatedAt` and `tags`.
+
+The page size defaults to 20. Set `limit` from 1 to 50 and pass `nextCursor` as `cursor` on the next request until it is null. Start a new page sequence when changing the status filter.
+
 ## Editing posts
 
 Send `PATCH /api/posts/:postId` as the author with a Bearer access token and a JSON body containing at least one of `title`, `content`, `tags` or `published`. Omitted fields stay unchanged. A supplied tag list replaces all links. For example, `{"published":false,"tags":[]}` unpublishes the post and clears its tags. The endpoint returns the updated post with HTTP 200. Missing posts and posts owned by someone else both return 404.
 
 ## Post retention
+
+Send `GET /api/posts/trash?limit=20` with a Bearer access token to list your recoverable posts, newest deletion first. The limit defaults to 20 and accepts 1–50. Each item in `data` includes `id`, `title`, `tags`, `deletedAt` and `expiresAt`. The last field is the recovery deadline. Physical cleanup can occur later.
+
+Pass the returned `nextCursor` as the next request's `cursor` query parameter. Stop when it is null. Keep trash and feed cursors separate because they use different timestamps.
 
 Apply the `add_post_deleted_at` migration before starting the API. Authors can use `DELETE /api/posts/:postId` to move a post to trash and `POST /api/posts/:postId/restore` to recover it as a private draft for up to 30 days. At exactly 30 days restoration closes.
 
