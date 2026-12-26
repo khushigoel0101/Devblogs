@@ -148,3 +148,39 @@ export async function restorePost(postId, authorId) {
         include: { tags: { select: { name: true }, orderBy: { name: 'asc' } } }
     });
 }
+
+const CLEANUP_BATCH_SIZE = 1000;
+
+async function deleteExpiredPostBatch(tx, cutoffDate) {
+    // Recheck expiry on the target row in case it changed while the DELETE waited.
+    return tx.$executeRaw`
+        DELETE FROM "Post"
+        WHERE "deletedAt" <= ${cutoffDate}
+          AND id IN (
+              SELECT id FROM "Post"
+              WHERE "deletedAt" <= ${cutoffDate}
+              ORDER BY "deletedAt", id
+              LIMIT ${CLEANUP_BATCH_SIZE}
+          )
+    `;
+}
+
+export async function cleanupDeletedPosts() {
+    const cutoffDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    let total = 0;
+
+    while (true) {
+        const count = await prisma.$transaction(async tx => {
+            const [result] = await tx.$queryRaw`
+                SELECT pg_try_advisory_xact_lock(1001) AS acquired
+            `;
+            if (!result.acquired) return null;
+            return deleteExpiredPostBatch(tx, cutoffDate);
+        });
+
+        // Another instance may take over after we commit a batch.
+        if (count === null) return total === 0 ? null : total;
+        total += count;
+        if (count < CLEANUP_BATCH_SIZE) return total;
+    }
+}

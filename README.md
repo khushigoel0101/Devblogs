@@ -53,6 +53,12 @@ Only title and content are required. Posts default to drafts with no tags. The s
 
 Send `PATCH /api/posts/:postId` as the author with a Bearer access token and a JSON body containing at least one of `title`, `content`, `tags` or `published`. Omitted fields stay unchanged. A supplied tag list replaces all links. For example, `{"published":false,"tags":[]}` unpublishes the post and clears its tags. The endpoint returns the updated post with HTTP 200. Missing posts and posts owned by someone else both return 404.
 
+## Post retention
+
+Apply the `add_post_deleted_at` migration before starting the API. Authors can use `DELETE /api/posts/:postId` to move a post to trash and `POST /api/posts/:postId/restore` to recover it as a private draft for up to 30 days. At exactly 30 days restoration closes.
+
+Each running API process schedules permanent deletion daily at midnight in Asia/Kolkata. PostgreSQL advisory lock 1001 prevents concurrent cleanup across instances. If all processes are offline at midnight, expired posts remain hidden until the next successful run.
+
 ## Tests
 
 To run integration tests, set `TEST_DATABASE_URL` to a separate PostgreSQL database with the migrations applied and run `npm test` from `backend`. Database tests skip when this variable is absent.
