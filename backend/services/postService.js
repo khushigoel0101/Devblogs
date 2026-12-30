@@ -1,4 +1,5 @@
 import prisma from '../config/db.js';
+import { Prisma } from '../generated/prisma/index.js';
 import ApiError from '../utils/ApiError.js';
 
 const POST_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -251,23 +252,37 @@ export async function getDeletedPosts(authorId, { limit, cursor }) {
 }
 
 export async function searchPosts({ q, limit, cursor }) {
-    const tagFilter = { tags: { some: { name: q } } };
-    // Prisma uses ILIKE for contains. Treat pattern characters as literal text.
-    const textFilter = { contains: q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' };
-    const searchFilter = q.length < 3
-        ? tagFilter
-        : { OR: [{ title: textFilter }, { content: textFilter }, tagFilter] };
+    const page = cursor
+        ? Prisma.sql`AND (p."createdAt", p.id) < (${cursor.timestamp}::timestamp, ${cursor.id})`
+        : Prisma.empty;
+    const visible = Prisma.sql`p.published AND p."deletedAt" IS NULL ${page}`;
+    const tagged = Prisma.sql`
+        SELECT p.id, p.title, p."createdAt"
+        FROM "Tag" t
+        JOIN "_PostToTag" link ON link."B" = t.id
+        JOIN "Post" p ON p.id = link."A"
+        WHERE ${visible} AND t.name = ${q}
+        ORDER BY p."createdAt" DESC, p.id DESC
+        LIMIT ${limit + 1}
+    `;
+    if (q.length < 3) {
+        return buildPage(await prisma.$queryRaw(tagged), limit, 'createdAt');
+    }
 
-    const posts = await prisma.post.findMany({
-        where: {
-            published: true,
-            deletedAt: null,
-            AND: [searchFilter, afterCursor('createdAt', cursor)],
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: limit + 1,
-        select: { id: true, title: true, createdAt: true },
-    });
-
+    // Keep the text branch indexable. UNION removes posts matching both branches.
+    const pattern = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+    const posts = await prisma.$queryRaw`
+        (${tagged})
+        UNION
+        (
+            SELECT p.id, p.title, p."createdAt"
+            FROM "Post" p
+            WHERE ${visible} AND (p.title ILIKE ${pattern} OR p.content ILIKE ${pattern})
+            ORDER BY p."createdAt" DESC, p.id DESC
+            LIMIT ${limit + 1}
+        )
+        ORDER BY "createdAt" DESC, id DESC
+        LIMIT ${limit + 1}
+    `;
     return buildPage(posts, limit, 'createdAt');
 }

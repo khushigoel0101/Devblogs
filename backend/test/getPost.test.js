@@ -80,9 +80,14 @@ test('GET /search keeps public matches across pages and uses exact tags for shor
     const tagged = await create({ tags: { connect: { name: tag } } });
     const body = await create({ content: 'About ' + tag.toUpperCase() });
     const textOnly = await create({ title: 'AI and databases' });
-    const title = await create({ title: tag.toUpperCase() + ' tutorial' });
+    // A post matching both the text and tag branches must appear only once.
+    const title = await create({
+        title: tag.toUpperCase() + ' tutorial', tags: { connect: { name: tag } },
+    });
     await create({ title: tag, deletedAt: new Date() });
 
+    const all = await search({ q: tag });
+    assert.deepEqual(all.data.map(post => post.id), [title.id, body.id, tagged.id]);
     const first = await search({ q: tag, limit: '1' });
     assert.equal(first.nextCursor, `${title.createdAt.toISOString()}_${title.id}`);
     assert.deepEqual(first.data.map(post => post.id), [title.id]);

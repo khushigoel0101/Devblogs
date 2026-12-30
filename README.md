@@ -51,6 +51,8 @@ Only title and content are required. Posts default to drafts with no tags. The s
 
 ## Public post search
 
+The search migrations enable PostgreSQL `pg_trgm` and build separate partial GIN indexes on title and content for published posts outside the trash. The database must have the extension available and the migration role needs permission to enable it. Each concurrent build runs outside a transaction in its own migration. The Prisma schema enables the [partialIndexes preview](https://www.prisma.io/docs/orm/v7/prisma-schema/data-model/indexes) to track both predicates.
+
 Use `GET /api/posts/search?q=javascript&limit=10` without authentication. Only published posts outside the trash appear. The trimmed query must contain 1–100 characters. One or two characters match exact tags only. Longer queries also match text anywhere in the title or content, ignoring case. URL-encode special characters, for example `q=C%23` for C#.
 
 Results contain `id`, `title` and `createdAt`, newest first. Keep the same query and pass `nextCursor` as `cursor` until it is null. The default limit is 20 and the maximum is 50.

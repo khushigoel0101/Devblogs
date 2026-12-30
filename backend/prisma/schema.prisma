@@ -6,6 +6,7 @@
 generator client {
   provider = "prisma-client-js"
   output   = "../generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -51,6 +52,8 @@ model Post {
   @@index([published, createdAt])
   @@index([authorId, published, createdAt])
   @@index([deletedAt, id])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Post_public_title_trgm_idx", where: raw("published AND \"deletedAt\" IS NULL"))
+  @@index([content(ops: raw("gin_trgm_ops"))], type: Gin, map: "Post_public_content_trgm_idx", where: raw("published AND \"deletedAt\" IS NULL"))
 }
 
 model Tag {
